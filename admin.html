@@ -224,7 +224,9 @@
       <label class="lbl" for="cLabel">Tên hiển thị ngân hàng</label><input id="cLabel">
       <label class="lbl" for="cOwner">Chủ tài khoản</label><input id="cOwner">
       <label class="lbl" for="cAmts">Mức tiền gợi ý mục Ủng hộ (cách nhau dấu phẩy)</label><input id="cAmts">
-      <label class="lbl" for="cTiers">Gói video, mỗi dòng: số tiền | thời lượng | nhãn (tuỳ chọn)</label><textarea id="cTiers" rows="5"></textarea>
+      <label class="lbl" for="cGoalTitle">Thanh mục tiêu: tên mục tiêu (để trống = dùng mặc định trong code)</label><input id="cGoalTitle" maxlength="80" autocomplete="off">
+      <div class="row"><div><label class="lbl" for="cGoalTarget">Số tiền mục tiêu (đ)</label><input id="cGoalTarget" inputmode="numeric" autocomplete="off"></div><div><label class="lbl" for="cGoalSince">Chỉ tính từ ngày (tuỳ chọn)</label><input id="cGoalSince" type="date"></div></div>
+      <label class="lbl" for="cGoalNote">Mô tả ngắn dưới mục tiêu</label><input id="cGoalNote" maxlength="200" autocomplete="off">
       <div id="cErr" class="err" role="alert"></div>
       <div class="row"><button id="cSave" class="pri" type="button">Lưu cấu hình</button><button id="cReset" type="button">Khôi phục mặc định</button></div>
     </section>
@@ -792,14 +794,13 @@ $('#lImport').onclick = async () => {
 };
 
 /* ---------- Cấu hình (/config) ---------- */
-const CFG_DEF = { bank: { bin: 'BIDV', label: 'BIDV - PGD Lê Quý Đôn', account: '7610702084', owner: 'VO THANH SANG' }, amounts: [10000, 20000, 50000, 100000, 200000],
-  tiers: [{ amount: 20000, len: '30 giây' }, { amount: 50000, len: '1 phút' }, { amount: 100000, len: '3 phút' }, { amount: 150000, len: 'Dưới 5 phút', badge: 'Tối đa' }] };
+const CFG_DEF = { bank: { bin: 'BIDV', label: 'BIDV - PGD Lê Quý Đôn', account: '7610702084', owner: 'VO THANH SANG' }, amounts: [10000, 20000, 50000, 100000, 200000] };
 let cfgOld = '';
 function fillCfg(c) {
   const b = Object.assign({}, CFG_DEF.bank, c.bank || {}); cfgOld = b.account;
   $('#cBin').value = b.bin; $('#cAcc').value = b.account; $('#cLabel').value = b.label; $('#cOwner').value = b.owner;
   $('#cAmts').value = (c.amounts || CFG_DEF.amounts).join(', ');
-  $('#cTiers').value = (c.tiers || CFG_DEF.tiers).map(t => [t.amount, t.len, t.badge || ''].join(' | ').replace(/ \| $/, '')).join('\n');
+  const g = c.goal || {}; $('#cGoalTitle').value = g.title || ''; $('#cGoalTarget').value = g.target || ''; $('#cGoalSince').value = g.since || ''; $('#cGoalNote').value = g.note || '';
 }
 async function loadCfg() { let c = {}; try { c = (await db('GET', 'config')) || {}; } catch {} fillCfg(c); }
 $('#cSave').onclick = async () => {
@@ -810,11 +811,12 @@ $('#cSave').onclick = async () => {
   if (!label || !owner) return bad('Nhập tên ngân hàng và chủ tài khoản.');
   const amounts = [...new Set($('#cAmts').value.split(/[,\s]+/).map(v => +v.replace(/\D/g, '')).filter(v => v >= 1000))].slice(0, 8);
   if (!amounts.length) return bad('Nhập ít nhất một mức tiền gợi ý (từ 1.000đ).');
-  const tiers = $('#cTiers').value.split('\n').map(l => l.split('|').map(v => v.trim())).filter(p => p[0]).map(p => ({ amount: +p[0].replace(/\D/g, ''), len: (p[1] || '').replace(/[<>&"]/g, '').slice(0, 30), badge: (p[2] || '').replace(/[<>&"]/g, '').slice(0, 20) }));
-  if (!tiers.length || tiers.length > 6 || tiers.some(t => !(t.amount >= 1000) || !t.len)) return bad('Gói video: tối đa 6 dòng, mỗi dòng "số tiền | thời lượng".');
+  const gTarget = +($('#cGoalTarget').value.replace(/\D/g, '')) || 0, gTitle = $('#cGoalTitle').value.trim(), gNote = $('#cGoalNote').value.trim(), gSince = $('#cGoalSince').value;
+  if (gTarget && gTarget < 1000) return bad('Số tiền mục tiêu tối thiểu 1.000đ.');
+  if (gTarget && !gTitle) return bad('Nhập tên mục tiêu.');
   if (acc !== cfgOld && !confirm('Bạn đang đổi số tài khoản nhận tiền thành ' + acc + '. Chắc chắn đúng chưa?')) return;
   err.textContent = '';
-  try { await db('PUT', 'config', { bank: { bin, account: acc, label, owner }, amounts, tiers: tiers.map(t => t.badge ? t : { amount: t.amount, len: t.len }) }); cfgOld = acc; err.style.color = 'var(--ok)'; err.textContent = 'Đã lưu. Trang khách sẽ dùng cấu hình mới.'; setTimeout(() => err.style.color = '', 4000); }
+  try { await db('PUT', 'config', Object.assign({ bank: { bin, account: acc, label, owner }, amounts }, gTarget ? { goal: { title: gTitle, note: gNote, target: gTarget, since: gSince } } : {})); cfgOld = acc; err.style.color = 'var(--ok)'; err.textContent = 'Đã lưu. Trang khách sẽ dùng cấu hình mới.'; setTimeout(() => err.style.color = '', 4000); }
   catch (e) { err.textContent = 'Không lưu được: ' + (e.message === 'denied' ? 'không có quyền ghi (cập nhật Rules).' : e.message); }
 };
 $('#cReset').onclick = async () => { if (!confirm('Xoá cấu hình đã lưu và dùng lại mặc định trong code?')) return; try { await db('DELETE', 'config'); fillCfg({}); } catch (e) { $('#cErr').textContent = e.message; } };
